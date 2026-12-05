@@ -1,8 +1,11 @@
-name: Build APK
+name: Build APK and publish update
 
 on:
   push:
   workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish the release that the app's "update" feature reads
 
 jobs:
   build:
@@ -35,11 +38,36 @@ jobs:
           echo "Project folder: $ROOT"
           echo "ROOT=$ROOT" >> "$GITHUB_ENV"
 
+      # Every build gets a newer version number automatically, and the app learns
+      # which GitHub repository to check for updates.
+      - name: Set version and repository
+        shell: bash
+        working-directory: ${{ env.ROOT }}
+        run: |
+          set -e
+          echo "VER_CODE=$(( $(date -u +%s) / 60 ))" >> "$GITHUB_ENV"
+          echo "VER_NAME=$(date -u +%Y.%m.%d.%H%M)" >> "$GITHUB_ENV"
+          sed -i "s#%%REPO%%#${GITHUB_REPOSITORY}#g" app/src/main/assets/index.html
+          grep -c "const UPD_REPO='${GITHUB_REPOSITORY}'" app/src/main/assets/index.html
+
       - name: Build debug APK
         working-directory: ${{ env.ROOT }}
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon -PverCode=$VER_CODE -PverName=$VER_NAME
+
+      - name: Publish release (this is what users are notified about)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cp "$ROOT/app/build/outputs/apk/debug/app-debug.apk" MyShop_List.apk
+          NOTES="App updated."
+          if [ -f "$ROOT/RELEASE_NOTES.txt" ]; then NOTES="$(cat "$ROOT/RELEASE_NOTES.txt")"; fi
+          gh release create "build-$VER_CODE" MyShop_List.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "MyShop List $VER_NAME" --notes "$NOTES" --latest
 
       - uses: actions/upload-artifact@v4
         with:
           name: MyShop-List-APK
-          path: ${{ env.ROOT }}/app/build/outputs/apk/debug/app-debug.apk
+          path: MyShop_List.apk
